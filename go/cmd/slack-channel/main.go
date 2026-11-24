@@ -233,16 +233,24 @@ func detectWorkspace() string {
 }
 
 func runCLI(b *bridge, cmd string, args []string) error {
-	need := map[string]int{"ack": 2, "say": 2, "react": 3, "read": 2, "history": 1, "upload": 3, "members": 1, "sweep": 0}
+	need := map[string]int{"ack": 2, "say": 2, "edit": 2, "delete": 2, "react": 3, "read": 2, "history": 1, "upload": 3, "members": 1, "sweep": 0}
 	n, ok := need[cmd]
 	if !ok {
-		return fmt.Errorf("unknown command %q (want daemon, ack, say, react, read, history, upload, members, sweep, or none for MCP)", cmd)
+		return fmt.Errorf("unknown command %q (want daemon, ack, say, edit, delete, react, read, history, upload, members, sweep, or none for MCP)", cmd)
 	}
 	if len(args) < n {
 		return fmt.Errorf("%s needs %d args", cmd, n)
 	}
 	if err := b.login(); err != nil {
 		return err
+	}
+	// a user id (U…/W…) means "my DM with them": resolve it, so read/history/edit/delete work on DMs too
+	if len(args) > 0 && len(args[0]) > 1 && (args[0][0] == 'U' || args[0][0] == 'W') && cmd != "say" {
+		im, _, _, err := b.client().OpenConversation(&slack.OpenConversationParameters{Users: []string{args[0]}, ReturnIM: true})
+		if err != nil {
+			return fmt.Errorf("open DM with %s: %w", args[0], err)
+		}
+		args[0] = im.ID
 	}
 	if cmd == "sweep" {
 		// dry run: what the catch-up sweep would see, and whether each is already handled
@@ -287,7 +295,22 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if strings.TrimSpace(string(text)) == "" {
 			return fmt.Errorf("nothing to say (text goes on stdin)")
 		}
-		return b.say(ch, ts, strings.TrimSpace(string(text)))
+		posted, newTS, err := b.sayTS(ch, ts, strings.TrimSpace(string(text)))
+		if err == nil {
+			fmt.Printf("%s %s\n", posted, newTS) // feed these to edit/delete
+		}
+		return err
+	case "edit":
+		text, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(string(text)) == "" {
+			return fmt.Errorf("nothing to edit to (new text goes on stdin; use delete to remove)")
+		}
+		return b.edit(ch, ts, strings.TrimSpace(string(text)))
+	case "delete":
+		return b.unsay(ch, ts)
 	case "react":
 		return b.client().AddReaction(strings.Trim(args[2], ":"), slack.NewRefToMessage(ch, ts))
 	case "upload":

@@ -373,11 +373,21 @@ const replyPrefix = ":robot_face: *Claude:* "
 // say posts Claude's reply in-thread, as you, clearly marked, with any "@claude" defused so it can't loop. A prefix
 // already in the text is dropped rather than doubled.
 func (b *bridge) say(channel, threadTS, text string) error {
+	_, _, err := b.sayTS(channel, threadTS, text)
+	return err
+}
+
+// sayTS posts like say and returns where it landed (the resolved channel id, e.g. a DM's, and the new
+// message's ts), so the caller can edit or delete it later.
+func (b *bridge) sayTS(channel, threadTS, text string) (string, string, error) {
 	text = stripReplyPrefix(text)
 	text = b.trigger.ReplaceAllStringFunc(text, func(m string) string { return strings.Replace(m, "@", "@\u200b", 1) })
-	_, ts, err := b.client().PostMessage(channel, slack.MsgOptionText(replyPrefix+text, false), slack.MsgOptionTS(threadTS))
+	posted, ts, err := b.client().PostMessage(channel, slack.MsgOptionText(replyPrefix+text, false), slack.MsgOptionTS(threadTS))
 	if err != nil {
-		return err
+		return "", "", err
+	}
+	if posted != "" {
+		channel = posted // a user id (DM) resolves to the DM's channel id
 	}
 	thread := threadTS
 	if thread == "" {
@@ -389,7 +399,21 @@ func (b *bridge) say(channel, threadTS, text string) error {
 			logf("mark unread: %v", err) // cosmetic; the reply went out
 		}
 	}
-	return nil
+	return channel, ts, nil
+}
+
+// edit replaces the text of a message you (via the bridge) already sent, keeping the Claude marker.
+func (b *bridge) edit(channel, ts, text string) error {
+	text = stripReplyPrefix(text)
+	text = b.trigger.ReplaceAllStringFunc(text, func(m string) string { return strings.Replace(m, "@", "@\u200b", 1) })
+	_, _, _, err := b.client().UpdateMessage(channel, ts, slack.MsgOptionText(replyPrefix+text, false))
+	return err
+}
+
+// unsay deletes a message you (via the bridge) already sent.
+func (b *bridge) unsay(channel, ts string) error {
+	_, _, err := b.client().DeleteMessage(channel, ts)
+	return err
 }
 
 // ack replies in-thread (under your message, or in the thread it's already in).
@@ -449,6 +473,9 @@ func (b *bridge) transcript(channel, ts, threadTS string, n int) (string, error)
 	var sb strings.Builder
 	for _, m := range msgs {
 		when := slackTime(m.Timestamp).Format("Mon 15:04")
+		if os.Getenv("SLACK_CHANNEL_SHOW_TS") == "1" {
+			when += " " + m.Timestamp // so read/history output can feed edit/delete
+		}
 		who := b.userName(m.User)
 		if m.User == "" {
 			who = m.Username // bots

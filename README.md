@@ -109,7 +109,9 @@ Find a channel's member IDs (handy for `SLACK_PEER_USERS`):
 The CLI the daemon uses is also usable by hand:
 
 ```
-slack-channel say   <channel> <thread_ts>   # reply text on stdin (a leading ":robot_face: *Claude:*" is dropped, it's added for you); empty thread_ts posts top-level
+slack-channel say   <channel> <thread_ts>   # reply text on stdin (a leading ":robot_face: *Claude:*" is dropped, it's added for you); empty thread_ts posts top-level; prints "<channel> <ts>" of the new message
+slack-channel edit  <channel> <ts>          # replace a message you sent with the text on stdin (keeps the Claude marker)
+slack-channel delete <channel> <ts>         # delete a message you sent
 slack-channel react <channel> <ts> <emoji>
 slack-channel read  <channel> <ts> [limit]
 slack-channel history <channel> [limit]     # a channel's latest messages, oldest first
@@ -117,6 +119,9 @@ slack-channel upload <channel> <thread_ts> <file> [comment]
 slack-channel members <channel>
 slack-channel daemon                         # run the listener in the foreground
 ```
+
+`<channel>` can also be a user id (`U…`): it means your DM with that person. Set `SLACK_CHANNEL_SHOW_TS=1`
+to have `read`/`history` print each message's `ts`, ready for `edit`/`delete`.
 
 ## Security
 

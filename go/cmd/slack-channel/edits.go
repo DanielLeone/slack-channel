@@ -108,6 +108,7 @@ func (b *bridge) dispatchEdit(channel, ts, threadTS, user, oldText, newText, tar
 		"thread_ts":    threadTS,
 		"target":       target,
 		"kind":         "edit",
+		"requester":    user,
 	})
 	logf("delivered edit of %s/%s", channel, ts)
 }

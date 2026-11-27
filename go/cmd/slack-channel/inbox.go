@@ -60,6 +60,7 @@ func (b *bridge) pumpInbox(dir string) {
 				continue
 			}
 			logf("delivered %s to %s", name, meta["target"])
+			b.noteRequester(meta)
 			// no ack for an untagged follow-up (it may not have been for Claude) or for reactions (an ack there is a
 			// reaction on Claude's own message, which would come straight back as another delivery)
 			if b.client() != nil && meta["kind"] == "" {

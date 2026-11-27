@@ -151,6 +151,9 @@ func main() {
 		// how long after Claude's last reply in a thread your untagged messages there still reach it; 0 turns it off
 		followTTL:         envDuration("SLACK_FOLLOW_THREADS", 12*time.Hour),
 		markRepliesUnread: env("SLACK_MARK_UNREAD", "1") != "0",
+		// replies @-mention whoever asked (never you), so a colleague gets notified
+		requesters:        newRequesterLog(stateDir),
+		mentionRequesters: env("SLACK_MENTION_REQUESTER", "1") != "0",
 		// how long to gather reactions on one of Claude's messages before passing them on; 0 turns it off
 		reactionDelay: envDuration("SLACK_REACTIONS", time.Minute),
 		// your reaction that means "look into this and tell me privately"; the report goes to SLACK_LOOK_CHANNEL
@@ -203,7 +206,7 @@ func takeLock(stateDir string) bool {
 func writeInbox(dir, content string, meta map[string]string) {
 	name := fmt.Sprintf("%s-%s.md", meta["ts"], meta["channel"])
 	var sb strings.Builder
-	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind", "kind", "react_channel", "react_ts"} {
+	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind", "kind", "react_channel", "react_ts", "requester"} {
 		fmt.Fprintf(&sb, "%s: %s\n", k, meta[k])
 	}
 	sb.WriteString("\n" + content + "\n")
@@ -301,7 +304,7 @@ func runCLI(b *bridge, cmd string, args []string) error {
 		if strings.TrimSpace(string(text)) == "" {
 			return fmt.Errorf("nothing to say (text goes on stdin)")
 		}
-		posted, newTS, err := b.sayTS(ch, ts, strings.TrimSpace(string(text)))
+		posted, newTS, err := b.sayTS(ch, ts, b.mentionRequester(ch, ts, strings.TrimSpace(string(text))))
 		if err == nil {
 			fmt.Printf("%s %s\n", posted, newTS) // feed these to edit/delete
 		}
@@ -367,7 +370,8 @@ func runMCP(b *bridge, stateDir string) {
 				if err := connected(); err != nil {
 					return "", err
 				}
-				return "sent", b.say(strArg(a, "channel"), strArg(a, "thread_ts"), strArg(a, "text"))
+				ch, th := strArg(a, "channel"), strArg(a, "thread_ts")
+				return "sent", b.say(ch, th, b.mentionRequester(ch, th, strArg(a, "text")))
 			},
 		},
 		{
@@ -397,7 +401,10 @@ func runMCP(b *bridge, stateDir string) {
 			},
 		},
 	})
-	b.deliver = srv.notifyChannel
+	b.deliver = func(content string, meta map[string]string) {
+		srv.notifyChannel(content, meta)
+		b.noteRequester(meta)
+	}
 
 	if takeLock(stateDir) {
 		go b.run()

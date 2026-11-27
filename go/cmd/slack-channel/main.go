@@ -176,6 +176,12 @@ func main() {
 			logf("another listener already holds the lock; exiting")
 			os.Exit(0)
 		}
+		rt, err := newRuntime(env("SLACK_RUNTIME", "claude-code"), b, stateDir)
+		if err != nil {
+			logf("%v", err)
+			os.Exit(1)
+		}
+		b.runtime = rt
 		b.deliver = func(content string, meta map[string]string) { writeInbox(inboxDir, content, meta) }
 		go b.pumpInbox(inboxDir)
 		b.run()
@@ -197,7 +203,7 @@ func takeLock(stateDir string) bool {
 func writeInbox(dir, content string, meta map[string]string) {
 	name := fmt.Sprintf("%s-%s.md", meta["ts"], meta["channel"])
 	var sb strings.Builder
-	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind"} {
+	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind", "kind", "react_channel", "react_ts"} {
 		fmt.Fprintf(&sb, "%s: %s\n", k, meta[k])
 	}
 	sb.WriteString("\n" + content + "\n")

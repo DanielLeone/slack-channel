@@ -200,7 +200,7 @@ func takeLock(stateDir string) bool {
 func writeInbox(dir, content string, meta map[string]string) {
 	name := fmt.Sprintf("%s-%s.md", meta["ts"], meta["channel"])
 	var sb strings.Builder
-	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind", "requester"} {
+	for _, k := range []string{"channel", "channel_name", "ts", "thread_ts", "target", "peer_name", "peer_id", "peer_kind", "kind", "react_channel", "react_ts", "requester"} {
 		fmt.Fprintf(&sb, "%s: %s\n", k, meta[k])
 	}
 	sb.WriteString("\n" + content + "\n")

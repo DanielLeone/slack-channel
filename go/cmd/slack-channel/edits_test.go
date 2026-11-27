@@ -109,6 +109,8 @@ func TestStripReplyPrefix(t *testing.T) {
 		":robot_face: *Claude:* done":                        "done",
 		":robot_face: *Claude:*done":                         "done",
 		":robot_face: *Claude:* :robot_face: *Claude:* done": "done",
+		":robot_face: *Claude (Ed's):* hi":                        "hi",
+		":robot_face: *Claude:* :robot_face: *Claude (Ed's):* yo": "yo",
 		"done":                         "done",
 		"see :robot_face: *Claude:* x": "see :robot_face: *Claude:* x",
 	}

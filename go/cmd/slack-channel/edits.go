@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/slack-go/slack"
@@ -179,11 +180,17 @@ func (b *bridge) fetchMessage(channel, ts, threadTS string) (*slack.Message, err
 	return nil, nil
 }
 
-// stripReplyPrefix drops a ":robot_face: *Claude:*" the text already starts with, since say adds it.
+// stripReplyPrefix drops any leading ":robot_face: *Claude…*" marker the text already starts with —
+// the exact one say adds, or a hand-written variant like "*Claude (Ed's):*" — since say re-adds the
+// canonical one. Looping also collapses a doubled-up prefix.
+var replyPrefixRe = regexp.MustCompile(`^:robot_face:\s*\*Claude[^*]*\*\s*`)
+
 func stripReplyPrefix(text string) string {
-	trimmed := strings.TrimSpace(replyPrefix)
-	for strings.HasPrefix(text, trimmed) {
-		text = strings.TrimSpace(strings.TrimPrefix(text, trimmed))
+	for {
+		stripped := strings.TrimSpace(replyPrefixRe.ReplaceAllString(text, ""))
+		if stripped == text {
+			return text
+		}
+		text = stripped
 	}
-	return text
 }

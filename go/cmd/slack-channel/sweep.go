@@ -88,7 +88,11 @@ func (b *bridge) markSeen(channel, ts string) bool {
 // sweepQueries are the searches that between them cover every kind of trigger: your own "@claude ..." and a
 // whitelisted colleague (or their Claude) addressing "<@you>'s claude".
 func (b *bridge) sweepQueries() []string {
-	q := []string{"claude from:<@" + b.selfID + ">"}
+	// from:<@me> (not just "claude from:<@me>") so an untagged follow-up you sent in a thread Claude is engaged
+	// in is still recovered when the socket dropped it: onMessage's followUp decides which of these are for
+	// Claude and the seen log dedups the rest. Before this, only messages containing "claude" could be
+	// backfilled, so an untagged follow-up lost to an RTM gap was gone for good (Ed, 2026-11-27).
+	q := []string{"from:<@" + b.selfID + ">"}
 	if len(b.peers) > 0 {
 		q = append(q, "claude <@"+b.selfID+">")
 	}

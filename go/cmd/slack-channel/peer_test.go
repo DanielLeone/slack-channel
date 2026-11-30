@@ -4,6 +4,7 @@ import (
 	"io"
 	"log"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/slack-go/slack"
@@ -68,5 +69,45 @@ func TestOwnClaudeRepliesNeverTrigger(t *testing.T) {
 	defused := b.trigger.ReplaceAllStringFunc("ask @claude later", func(m string) string { return m[:len(m)-len("@claude")] + "@​claude" })
 	if b.trigger.MatchString(defused) {
 		t.Errorf("defused text still triggers: %q", defused)
+	}
+}
+
+func TestDelegateHeader(t *testing.T) {
+	for _, kind := range []string{"human", "claude"} {
+		h := delegateHeader("dan", "#chat", "Ed", "please do X", "U2", kind)
+		for _, want := range []string{"near-equivalent authority to dan", "please do X", "Ed's own go-ahead", "<@U2>'s claude"} {
+			if !strings.Contains(h, want) {
+				t.Errorf("%s header missing %q:\n%s", kind, want, h)
+			}
+		}
+	}
+	if !strings.Contains(delegateHeader("dan", "#c", "Ed", "x", "U2", "claude"), "dan's Claude") {
+		t.Error("claude-kind header should say it's dan's Claude")
+	}
+}
+
+func TestAskedByTrusted(t *testing.T) {
+	b := &bridge{selfID: "UED", delegates: map[string]bool{"UDAN": true}}
+	bot := func(u, ts string) slack.Message {
+		return slack.Message{Msg: slack.Msg{User: u, Timestamp: ts, Text: replyPrefix + "hi"}}
+	}
+	human := func(u, ts string) slack.Message {
+		return slack.Message{Msg: slack.Msg{User: u, Timestamp: ts, Text: "hi"}}
+	}
+	cases := []struct {
+		name string
+		msgs []slack.Message
+		want bool
+	}{
+		{"dan asked his claude", []slack.Message{human("UMARCO", "1"), human("UDAN", "2"), bot("UDAN", "3")}, true},
+		{"ed asked, ed's claude replied", []slack.Message{human("UED", "1"), bot("UED", "2"), bot("UDAN", "3")}, true},
+		{"marco asked dan's claude", []slack.Message{human("UDAN", "1"), human("UMARCO", "2"), bot("UDAN", "3")}, false},
+		{"nobody visible", []slack.Message{bot("UDAN", "3")}, false},
+		{"marco's claude in between", []slack.Message{human("UDAN", "1"), bot("UMARCO", "2"), bot("UDAN", "3")}, false},
+	}
+	for _, c := range cases {
+		if got := b.askedByTrusted(c.msgs, "3"); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
 	}
 }

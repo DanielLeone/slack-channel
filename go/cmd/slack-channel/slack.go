@@ -132,7 +132,11 @@ func (b *bridge) run() {
 	}
 }
 
-// listen returns when the connection's auth is no good any more.
+// rtmSilence: slack-go emits a latency report every 30s while connected and an event per reconnect attempt
+// (backoff caps at 5m), so this long with nothing means the RTM is wedged or the machine slept.
+const rtmSilence = 10 * time.Minute
+
+// listen returns when the connection's auth is no good any more, or the RTM has gone silent.
 func (b *bridge) listen() {
 	b.mu.RLock()
 	api, d := b.api, b.d
@@ -146,9 +150,38 @@ func (b *bridge) listen() {
 
 	rtm := api.NewRTM(slack.RTMOptionDialer(&dialer))
 	go rtm.ManageConnection()
-	defer rtm.Disconnect()
+	// a wedged RTM never reads its kill channel, so Disconnect would block; drain so it can't stall on a full buffer
+	defer func() {
+		go rtm.Disconnect()
+		go func() {
+			stop := time.After(time.Minute)
+			for {
+				select {
+				case <-rtm.IncomingEvents:
+				case <-stop:
+					return
+				}
+			}
+		}()
+	}()
 
-	for ev := range rtm.IncomingEvents {
+	// Round(0) drops the monotonic reading, so time asleep counts towards the silence
+	lastEvent := time.Now().Round(0)
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+
+	for {
+		var ev slack.RTMEvent
+		select {
+		case ev = <-rtm.IncomingEvents:
+			lastEvent = time.Now().Round(0)
+		case <-tick.C:
+			if quiet := time.Now().Round(0).Sub(lastEvent); quiet > rtmSilence {
+				logf("rtm: no events for %s, logging in again", quiet.Round(time.Second))
+				return
+			}
+			continue
+		}
 		switch e := ev.Data.(type) {
 		case *slack.HelloEvent:
 			logf("rtm connected; listening for %q", b.trigger)

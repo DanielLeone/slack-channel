@@ -132,7 +132,21 @@ func (b *bridge) run() {
 	}
 }
 
-// listen returns when the connection's auth is no good any more.
+const (
+	rtmStallAfter = 5 * time.Minute
+	rtmStallCheck = 30 * time.Second
+)
+
+// rtmAlive says whether an event shows the socket is up: anything but slack-go's own reports of trying to connect.
+func rtmAlive(ev slack.RTMEvent) bool {
+	switch ev.Data.(type) {
+	case *slack.ConnectingEvent, *slack.ConnectionErrorEvent, *slack.DisconnectedEvent:
+		return false
+	}
+	return true
+}
+
+// listen returns when the connection's auth is no good any more, or it has heard nothing for rtmStallAfter.
 func (b *bridge) listen() {
 	b.mu.RLock()
 	api, d := b.api, b.d
@@ -146,9 +160,49 @@ func (b *bridge) listen() {
 
 	rtm := api.NewRTM(slack.RTMOptionDialer(&dialer))
 	go rtm.ManageConnection()
-	defer rtm.Disconnect()
+	defer func() {
+		// Disconnect blocks until ManageConnection reads its kill channel, which it never does while it's stuck
+		// dialling; and once nobody reads IncomingEvents, its goroutines block sending to it. So neither is waited on.
+		go rtm.Disconnect()
+		// IncomingEvents is never closed, so drain for a while (long enough for Disconnect to land) and then stop
+		go func() {
+			stop := time.After(time.Minute)
+			for {
+				select {
+				case <-rtm.IncomingEvents:
+				case <-stop:
+					return
+				}
+			}
+		}()
+	}()
 
-	for ev := range rtm.IncomingEvents {
+	// slack-go reconnects by itself, but it can go quiet without saying so: after a DNS outage one bridge stopped
+	// retrying and heard nothing for 13 hours. A live socket sends at least a latency report every ping interval,
+	// so a long silence means the connection is gone: log in again from scratch.
+	// Round(0) drops the monotonic reading, so the comparison uses the wall clock: macOS's monotonic clock stops
+	// while the machine sleeps, and a laptop waking up is exactly when the socket is most likely dead.
+	lastAlive := time.Now().Round(0)
+	watchdog := time.NewTicker(rtmStallCheck)
+	defer watchdog.Stop()
+
+	for {
+		var ev slack.RTMEvent
+		select {
+		case ev = <-rtm.IncomingEvents:
+		case <-watchdog.C:
+			if len(rtm.IncomingEvents) > 0 {
+				continue // events are waiting: handle them rather than dropping them on the way out
+			}
+			if quiet := time.Now().Round(0).Sub(lastAlive); quiet > rtmStallAfter {
+				logf("rtm: nothing from slack for %s, logging in again", quiet.Round(time.Second))
+				return
+			}
+			continue
+		}
+		if rtmAlive(ev) {
+			lastAlive = time.Now().Round(0)
+		}
 		switch e := ev.Data.(type) {
 		case *slack.HelloEvent:
 			logf("rtm connected; listening for %q", b.trigger)
